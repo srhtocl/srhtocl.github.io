@@ -19,11 +19,12 @@
  *   - Karta dokunmak tam ekran görüntüleyiciyi açar ve tarayıcıyı da tam ekrana alır
  *     (Fullscreen API; desteklemeyen tarayıcılarda, ör. iPhone Safari, yalnızca sayfa içi
  *     tam ekran açılır).
- *   - Tam ekranda: yatay swipe fotoğrafı değiştirir; dokunuş veya çift dokunuş "ekranı doldur"
- *     (kırparak) ile "tamamını göster" (gerçek oranında, kırpmadan, çerçeveli) arasında
- *     animasyonlu geçiş yapar
- *     (mobilde "doldur", md+ ekranlarda "tamamı" ile açılır); dikey sürükleme
- *     (parmağı takip eder) veya Esc tam ekrandan çıkar.
+ *   - Tam ekranda: swipe (yatay veya dikey, karttaki yönlerle) fotoğrafı değiştirir; dokunuş
+ *     veya çift dokunuş "ekranı doldur" (kırparak) ile "tamamını göster" (gerçek oranında,
+ *     kırpmadan, çerçeveli) arasında animasyonlu geçiş yapar (her zaman "tamamı" ile açılır).
+ *   - Görüntüleyiciden yalnızca geri hareketi / geri tuşu, Esc ya da kullanıcının tarayıcı tam
+ *     ekranından kendisinin çıkmasıyla çıkılır; görüntüleyici kapanırken tarayıcı tam ekranı
+ *     kapatılmaz.
  *   - Kart ve tam ekran görüntüleyici dokunma hareketlerini kendisi yönetir
  *     (touch-action: none); sayfa kaydırılmaz.
  */
@@ -45,11 +46,6 @@ const CARD_WIDTH = 'var(--pcw)';
 // Swipe sayılması için gereken mesafe ve dokunuş sayılacak en fazla hareket (px)
 const SWIPE_THRESHOLD = 40;
 const TAP_TOLERANCE = 8;
-
-// Tam ekranda dikey sürükleyerek çıkış
-const LB_AXIS_LOCK = 6;         // px — hareket ekseni bu kadar hareketten sonra kilitlenir
-const LB_CLOSE_DISTANCE = 90;   // px — bu kadar dikey sürüklemede çıkılır
-const LB_CLOSE_VELOCITY = 0.55; // px/ms — hızlı bir "flick" de çıkar
 
 // Yumuşak başlayıp yumuşak biten ortak geçiş eğrisi
 const SMOOTH_EASING = 'cubic-bezier(0.45, 0, 0.25, 1)';
@@ -120,10 +116,6 @@ const lbPhotoBoxStyle = (showWhole, ratio) => {
 // görünümü bir kez değiştirir (iki kez değiştirip başa dönmez).
 const DOUBLE_TAP_MS = 300;
 
-// md (≥768px) ekranlarda tam ekran "tamamını göster" moduyla açılır
-// (dikey fotoğraf yatay ekrana kırpılmasın diye)
-const WIDE_SCREEN_QUERY = '(min-width: 768px)';
-
 /**
  * Bir dokunuş/sürükleme hareketini sınıflandırır.
  * @returns {'tap'|'next'|'prev'|null}
@@ -158,33 +150,29 @@ const enterBrowserFullscreen = () => {
     }
 };
 
-const exitBrowserFullscreen = () => {
-    if (!getFullscreenElement()) return;
-    const exit = document.exitFullscreen || document.webkitExitFullscreen;
-    try {
-        exit?.call(document)?.catch?.(() => {});
-    } catch {
-        // yok say
-    }
+// --- Geri hareketiyle kapanma ---
+// Görüntüleyici açılırken aynı adrese bir geçmiş kaydı eklenir; geri hareketi / geri tuşu
+// (popstate) bu kaydı geri alıp görüntüleyiciyi kapatır. Fullscreen API'si olmayan
+// tarayıcılarda (ör. iPhone Safari) da çıkış yolu budur. Router'ın kendi state'i (idx/key)
+// kayda kopyalanır; geri dönüldüğünde router aynı konumda kalır.
+const VIEWER_HISTORY_FLAG = 'profileViewer';
+
+const pushViewerHistory = () => {
+    window.history.pushState({ ...window.history.state, [VIEWER_HISTORY_FLAG]: true }, '');
 };
+
+const isViewerHistoryCurrent = () => Boolean(window.history.state?.[VIEWER_HISTORY_FLAG]);
 
 const ProfileSlider = ({ images = [] }) => {
     // Görünür fotoğraf katmanları, alttan üste; sondaki etkin fotoğraf (bkz. photoLayerStyle)
     const [layerOrder, setLayerOrder] = useState([0]);
     const [isFullscreen, setIsFullscreen] = useState(false);
-    const gestureStart = useRef(null); // { x, y } — kart üzerindeki dokunuşun başlangıcı
+    const gestureStart = useRef(null); // { x, y } — kart / görüntüleyici üzerindeki dokunuşun başlangıcı
 
-    // Tam ekran görüntüleyici: görüntüleme modu ve sürükleme durumu
+    // Tam ekran görüntüleyici
     const [lbShowWhole, setLbShowWhole] = useState(false); // true → fotoğrafın tamamı (kırpmadan)
     const [photoRatios, setPhotoRatios] = useState({});    // url → genişlik / yükseklik
-    const [lbDragY, setLbDragY] = useState(0);
-    const [lbAxis, setLbAxis] = useState(null); // 'x' | 'y' | null
-    const [lbDragging, setLbDragging] = useState(false);
-    const lbStart = useRef({ x: 0, y: 0, t: 0 });
-    const lbDx = useRef(0);              // yatay hareket ekrana uygulanmaz; yalnızca bırakınca okunur
-    const lbDraggingRef = useRef(false); // state güncellemesinin async olmasından etkilenmeyen anlık kontrol
-    const closingRef = useRef(false);    // dikey sürüklemeyle çıkış animasyonu sürüyor mu
-    const lastLbTapAt = useRef(0);       // son dokunuş zamanı (çift dokunuş algılama)
+    const lastLbTapAt = useRef(0);                         // son dokunuş zamanı (çift dokunuş algılama)
 
     const total = images.length;
     const hasMany = total > 1;
@@ -215,75 +203,52 @@ const ProfileSlider = ({ images = [] }) => {
         setPhotoRatios(prev => (prev[url] ? prev : { ...prev, [url]: w / h }));
     };
 
+    // Kullanıcı hareketinin (dokunuş / swipe) işleyicisi içinden çağrılmalıdır (Fullscreen API).
     const openViewer = () => {
         enterBrowserFullscreen();
-        closingRef.current = false;
         // Kartta yapılan çift dokunuşun ikinci dokunuşu görüntüleyiciye düşüp modu değiştirmesin
         lastLbTapAt.current = Date.now();
-        setLbShowWhole(window.matchMedia?.(WIDE_SCREEN_QUERY).matches ?? false);
-        setLbAxis(null);
-        setLbDragY(0);
+        setLbShowWhole(true); // her açılışta "tamamını göster" modu
+        if (!isViewerHistoryCurrent()) pushViewerHistory();
         setIsFullscreen(true);
     };
 
-    // Tarayıcı tam ekranından çıkış, aşağıdaki efektin temizliğinde yapılır.
-    const closeViewer = useCallback(() => setIsFullscreen(false), []);
+    // Kapanış geçmiş kaydı üzerinden yapılır: kayıt varsa geri gidilir ve görüntüleyici popstate
+    // işleyicisinde kapanır (geçmişte fazladan kayıt kalmaz). Tarayıcı tam ekranından çıkılmaz.
+    const requestCloseViewer = useCallback(() => {
+        if (isViewerHistoryCurrent()) window.history.back();
+        else setIsFullscreen(false);
+    }, []);
 
-    // --- Kart: dokunuş / swipe ---
+    // --- Dokunuş / swipe algılama (kart ve görüntüleyici ortak) ---
     const handleGestureStart = (e) => {
         gestureStart.current = { x: e.clientX, y: e.clientY };
         e.currentTarget.setPointerCapture?.(e.pointerId);
     };
 
-    const handleGestureEnd = (e, onTap) => {
+    const takeGesture = (e) => {
         const start = gestureStart.current;
         gestureStart.current = null;
-        if (!start) return;
-
-        const gesture = resolveGesture(start, { x: e.clientX, y: e.clientY });
-        if (gesture === 'tap') onTap();
-        else if (gesture === 'next' && hasMany) moveNext();
-        else if (gesture === 'prev' && hasMany) movePrev();
+        if (!start) return null;
+        return resolveGesture(start, { x: e.clientX, y: e.clientY });
     };
 
     const handleGestureCancel = () => { gestureStart.current = null; };
 
-    // --- Tam ekran görüntüleyici: yatay swipe → fotoğraf değişir, dokunuş → doldur / tamamı,
-    //     dikey sürükleme → çıkış ---
-    const handleLbPointerDown = (e) => {
-        if (closingRef.current) return; // çıkış animasyonu sürüyor
-        lbStart.current = { x: e.clientX, y: e.clientY, t: Date.now() };
-        lbDx.current = 0;
-        lbDraggingRef.current = true;
-        setLbDragging(true);
-        setLbAxis(null);
-        e.currentTarget.setPointerCapture?.(e.pointerId);
+    // Kart: dokunuş tam ekran görüntüleyiciyi açar; swipe fotoğrafı değiştirir.
+    const handleCardPointerUp = (e) => {
+        const gesture = takeGesture(e);
+        if (gesture === 'tap') openViewer();
+        else if (gesture === 'next' && hasMany) moveNext();
+        else if (gesture === 'prev' && hasMany) movePrev();
     };
 
-    const handleLbPointerMove = (e) => {
-        if (!lbDraggingRef.current) return;
-        const dx = e.clientX - lbStart.current.x;
-        const dy = e.clientY - lbStart.current.y;
-
-        let axis = lbAxis;
-        if (!axis) {
-            if (Math.abs(dx) < LB_AXIS_LOCK && Math.abs(dy) < LB_AXIS_LOCK) return;
-            axis = (Math.abs(dx) > Math.abs(dy) && hasMany) ? 'x' : 'y';
-            setLbAxis(axis);
-        }
-
-        if (axis === 'x') lbDx.current = dx;
-        else setLbDragY(dy);
-    };
-
-    const handleLbPointerUp = () => {
-        if (!lbDraggingRef.current) return;
-        lbDraggingRef.current = false;
-        setLbDragging(false);
-
-        // Neredeyse hiç hareket yoksa dokunuş → "ekranı doldur" / "tamamını göster" arasında geçiş.
-        // Çift dokunuşun ikinci dokunuşu yok sayılır (tek ve çift dokunuş aynı sonucu verir).
-        if (!lbAxis) {
+    // Görüntüleyici: swipe (yatay veya dikey, karttaki yönlerle) → fotoğraf değişir;
+    // dokunuş / çift dokunuş → "ekranı doldur" ile "tamamını göster" arasında geçiş
+    // (çift dokunuşun ikinci dokunuşu yok sayılır, tek ve çift dokunuş aynı sonucu verir).
+    const handleLbPointerUp = (e) => {
+        const gesture = takeGesture(e);
+        if (gesture === 'tap') {
             const now = Date.now();
             if (now - lastLbTapAt.current < DOUBLE_TAP_MS) {
                 lastLbTapAt.current = 0;
@@ -291,44 +256,8 @@ const ProfileSlider = ({ images = [] }) => {
             }
             lastLbTapAt.current = now;
             setLbShowWhole(prev => !prev);
-            return;
-        }
-
-        if (lbAxis === 'y') {
-            const elapsed = Math.max(Date.now() - lbStart.current.t, 1);
-            const velocity = Math.abs(lbDragY) / elapsed;
-            if (Math.abs(lbDragY) > LB_CLOSE_DISTANCE || velocity > LB_CLOSE_VELOCITY) {
-                // Fotoğrafı sürükleme yönünde ekran dışına götür; bitince çık (onTransitionEnd)
-                closingRef.current = true;
-                setLbDragY((lbDragY >= 0 ? 1 : -1) * (window.innerHeight || 800));
-            } else {
-                setLbAxis(null);
-                setLbDragY(0);
-            }
-            return;
-        }
-
-        const dx = lbDx.current;
-        if (dx < -SWIPE_THRESHOLD) moveNext();
-        else if (dx > SWIPE_THRESHOLD) movePrev();
-        setLbAxis(null);
-    };
-
-    const handleLbPointerCancel = () => {
-        if (!lbDraggingRef.current) return;
-        lbDraggingRef.current = false;
-        setLbDragging(false);
-        if (closingRef.current) return;
-        setLbAxis(null);
-        setLbDragY(0);
-    };
-
-    // Çıkış animasyonu (transform) fiilen bittiğinde görüntüleyiciyi kapatır.
-    // Fotoğrafların opacity/filter geçişleri de buraya kabarır; hedef ve özellik ile ayıklanır.
-    const handleLbTransitionEnd = (e) => {
-        if (e.target !== e.currentTarget || e.propertyName !== 'transform' || !closingRef.current) return;
-        closingRef.current = false;
-        closeViewer();
+        } else if (gesture === 'next' && hasMany) moveNext();
+        else if (gesture === 'prev' && hasMany) movePrev();
     };
 
     const handleKeyDown = (e) => {
@@ -337,73 +266,58 @@ const ProfileSlider = ({ images = [] }) => {
         if (e.key === 'ArrowLeft')  movePrev();
     };
 
-    // Tam ekrandayken: klavye kısayolları ve tarayıcı tam ekranıyla eşitleme.
-    // Kullanıcı tarayıcı tam ekranından kendisi çıkarsa (Esc, geri hareketi) görüntüleyici de kapanır.
-    // Görüntüleyici kapanınca ya da bileşen kaldırılınca tarayıcı tam ekranından çıkılır.
+    // Tam ekrandayken klavye kısayolları
     useEffect(() => {
         if (!isFullscreen) return undefined;
-
         const handleKey = (e) => {
-            if (e.key === 'Escape') closeViewer();
+            if (e.key === 'Escape') requestCloseViewer();
             if (e.key === 'ArrowRight') moveNext();
             if (e.key === 'ArrowLeft') movePrev();
         };
-        const handleFullscreenChange = () => {
-            if (!getFullscreenElement()) closeViewer();
-        };
-
         window.addEventListener('keydown', handleKey);
+        return () => window.removeEventListener('keydown', handleKey);
+    }, [isFullscreen, requestCloseViewer, moveNext, movePrev]);
+
+    // Tam ekrandayken çıkış yolları: geri hareketi / geri tuşu (popstate) ve kullanıcının tarayıcı
+    // tam ekranından kendisinin çıkması (Esc, Android geri hareketi).
+    useEffect(() => {
+        if (!isFullscreen) return undefined;
+        const handlePopState = () => {
+            if (!isViewerHistoryCurrent()) setIsFullscreen(false);
+        };
+        const handleFullscreenChange = () => {
+            if (!getFullscreenElement()) requestCloseViewer();
+        };
+        window.addEventListener('popstate', handlePopState);
         document.addEventListener('fullscreenchange', handleFullscreenChange);
         document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
         return () => {
-            window.removeEventListener('keydown', handleKey);
+            window.removeEventListener('popstate', handlePopState);
             document.removeEventListener('fullscreenchange', handleFullscreenChange);
             document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-            exitBrowserFullscreen();
         };
-    }, [isFullscreen, closeViewer, moveNext, movePrev]);
+    }, [isFullscreen, requestCloseViewer]);
 
     if (total === 0) return null;
 
     const renderLightbox = () => {
         if (!isFullscreen) return null;
 
-        // Dikey sürüklerken fotoğraf parmağı birebir takip eder (geçiş kapalı);
-        // bırakınca (yerine oturma / çıkış) CSS transition devreye girer.
-        const dyApplied = lbAxis === 'y' ? lbDragY : 0;
-        const backdropOpacity = lbAxis === 'y'
-            ? Math.max(1 - Math.abs(lbDragY) / 400, 0)
-            : 1;
-
         // body'ye portal: üst elemanlardaki containment (ana sayfa section'ı size container)
         // fixed konumlandırmayı o elemana hapsetmesin, görüntüleyici tüm ekranı kaplasın.
-        // Arka plan ana sayfanınkiyle aynı (HomeBackdrop); dikey sürüklerken saydamlaşır.
+        // Arka plan ana sayfanınkiyle aynı (HomeBackdrop).
         // Tüm fotoğraflar tek bir çerçeve kutusunun içinde üst üste durur; kutunun boyutu etkin
         // fotoğrafın oranına göre belirlenir, fotoğraf değişince yeni orana animasyonla geçer.
         return createPortal(
             <div
                 className="fixed inset-0 z-[100] overflow-hidden overscroll-none"
                 style={{ touchAction: 'none' }}
-                onPointerDown={handleLbPointerDown}
-                onPointerMove={handleLbPointerMove}
+                onPointerDown={handleGestureStart}
                 onPointerUp={handleLbPointerUp}
-                onPointerCancel={handleLbPointerCancel}
+                onPointerCancel={handleGestureCancel}
             >
-                <HomeBackdrop
-                    className="absolute inset-0"
-                    style={{
-                        opacity: backdropOpacity,
-                        transition: lbDragging ? 'none' : 'opacity 220ms ease-out'
-                    }}
-                />
-                <div
-                    className="absolute inset-0 flex items-center justify-center"
-                    style={{
-                        transform: `translate3d(0, ${dyApplied}px, 0)`,
-                        transition: lbDragging ? 'none' : 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1)'
-                    }}
-                    onTransitionEnd={handleLbTransitionEnd}
-                >
+                <HomeBackdrop className="absolute inset-0" />
+                <div className="absolute inset-0 flex items-center justify-center">
                     {/* translateZ(0): bazı mobil tarayıcılarda opacity/filter animasyonlu çocuklar
                         border-radius kırpmasının dışına taşmasın diye kutu kendi katmanında çizilir */}
                     <div
@@ -444,7 +358,7 @@ const ProfileSlider = ({ images = [] }) => {
                     tabIndex={hasMany ? 0 : undefined}
                     onKeyDown={hasMany ? handleKeyDown : undefined}
                     onPointerDown={handleGestureStart}
-                    onPointerUp={(e) => handleGestureEnd(e, openViewer)}
+                    onPointerUp={handleCardPointerUp}
                     onPointerCancel={handleGestureCancel}
                     role={hasMany ? 'region' : undefined}
                     aria-label={hasMany ? 'Profil fotoğrafları' : undefined}
