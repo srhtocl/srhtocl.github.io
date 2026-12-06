@@ -3,9 +3,8 @@
  * @description Yönetici profili düzenleme sayfası. Yenilenmiş arayüz.
  *
  * Özellikler:
- * - Çoklu profil fotoğrafı yönetimi (yeni yükleme + galeriden seçme)
+ * - Çoklu profil fotoğrafı yönetimi (yeni yükleme + galeriden seçme; sayı sınırı yok)
  * - Sürükle-bırak ile sıralama (drag & drop)
- * - visibleCount seçici (1 / 3 / 5 / 7)
  * - photoURLs[0] otomatik "kapak" sayılır
  * - Biyografi / söz alanı
  *
@@ -22,12 +21,6 @@ import { useNavigate } from 'react-router-dom';
 import { FiPlus, FiMenu } from 'react-icons/fi';
 import { useProfile } from '../hooks/useProfile';
 import GalleryPicker from '../components/gallery-picker';
-import { toast } from 'react-hot-toast';
-
-// Fotoğraf ekleme kuralı: max 7, her zaman tek sayı (1, 3, 5, 7)
-const MAX_PHOTOS = 7;
-
-
 
 const EditProfile = () => {
     const { user } = useAuth();
@@ -61,15 +54,6 @@ const EditProfile = () => {
 
     // ── Fotoğraf Seçimi — Galeriden Seç ─────────────────────────────────
     const handleGalleryConfirm = (selectedUrls) => {
-        // Kural kontrolü
-        if (selectedUrls.length > 7) {
-            toast.error(`En fazla 7 fotoğraf seçebilirsiniz.`);
-            return;
-        }
-        if (selectedUrls.length > 0 && selectedUrls.length % 2 === 0) {
-            toast.error('Fotoğraf sayısı çift olamaz (1, 3, 5 veya 7 olmalı).');
-            return;
-        }
         setPhotoList(prev => {
             const currentUrls = prev.map(p => p.url);
             // Keep items that are still selected, preserving their current order
@@ -133,8 +117,8 @@ const EditProfile = () => {
                 {/* ── Bölüm 1: Profil Fotoğrafları ─────────────────────── */}
                 <section>
 
-                    {/* 7 Eşit Slot — Tek Satır (Sıklaştırıldı) */}
-                    <div className="grid grid-cols-7 gap-1 sm:gap-1.5 mb-4">
+                    {/* 9:16 fotoğraf kartları + sonda tek ekleme kartı — mobilde 4, geniş ekranda 7 sütun */}
+                    <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 sm:gap-1.5 mb-4">
                         {/* Dolu slotlar */}
                         {photoList.map((photo, idx) => (
                                 <PhotoCard
@@ -147,13 +131,8 @@ const EditProfile = () => {
                                     onClick={() => setIsGalleryOpen(true)}
                                 />
                         ))}
-                        {/* Boş slotlar */}
-                        {Array.from({ length: Math.max(0, 7 - photoList.length) }).map((_, i) => (
-                            <EmptySlot
-                                key={`empty-${i}`}
-                                onClick={() => setIsGalleryOpen(true)}
-                            />
-                        ))}
+                        {/* Ekleme kartı */}
+                        <EmptySlot onClick={() => setIsGalleryOpen(true)} />
                     </div>
                 </section>
 
@@ -236,7 +215,7 @@ const EditProfile = () => {
 const EmptySlot = ({ onClick }) => (
     <button
         onClick={onClick}
-        className="aspect-square rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 hover:border-slate-400 hover:bg-slate-100 transition-all flex items-center justify-center text-slate-300 hover:text-slate-400 group"
+        className="aspect-[9/16] rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 hover:border-slate-400 hover:bg-slate-100 transition-all flex items-center justify-center text-slate-300 hover:text-slate-400 group"
         aria-label="Fotoğraf ekle"
         title="Tıkla: yeni fotoğraf yükle"
     >
@@ -252,7 +231,7 @@ const PhotoCard = ({ photo, index, onDragStart, onDragOver, onDragEnd, onClick }
         onDragStart={e => onDragStart(e, index)}
         onDragOver={e => onDragOver(e, index)}
         onDragEnd={onDragEnd}
-        className="relative group aspect-square rounded-xl overflow-hidden bg-slate-200 cursor-grab active:cursor-grabbing border-2 border-transparent hover:border-slate-300 transition-all shadow-sm"
+        className="relative group aspect-[9/16] rounded-xl overflow-hidden bg-slate-200 cursor-grab active:cursor-grabbing border-2 border-transparent hover:border-slate-300 transition-all shadow-sm"
     >
         <img
             src={photo.url}

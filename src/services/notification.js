@@ -1,4 +1,4 @@
-import { messaging, db } from "./firebase";
+import { getMessagingIfSupported, db } from "./firebase";
 import { getToken } from "firebase/messaging";
 import { doc, setDoc } from "firebase/firestore";
 
@@ -10,6 +10,8 @@ export const requestForToken = async (userId) => {
     try {
         const permission = await Notification.requestPermission();
         if (permission === 'granted') {
+            const messaging = await getMessagingIfSupported();
+            if (!messaging) return null;
             const token = await getToken(messaging, {
                 vapidKey: "BBhWNZ1gSMzdcK2Tr4OhE2wu6m9YtlHVoZ72xsxHFVmDRQEOheC_nXvBKIhPEsW1UHZ2FL9j5GNr57g8VTrgNqw"
             });

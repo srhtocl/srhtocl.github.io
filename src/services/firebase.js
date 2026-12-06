@@ -3,7 +3,7 @@ import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
 
 import { initializeFirestore, collection } from "firebase/firestore";
-import { getMessaging } from "firebase/messaging";
+import { getMessaging, isSupported as isMessagingSupported } from "firebase/messaging";
 import { getStorage } from "firebase/storage";
 
 // CI secret'ları girilirken sona kopyalanan görünmez satır sonu (\n) karakterleri
@@ -46,8 +46,20 @@ const postCollectionRef = collection(db, "post");
 // Get a reference to the categories collection
 const categoryCollectionRef = collection(db, "categories");
 
-// Initialize Messaging
-const messaging = getMessaging(app);
+// Messaging tembel (lazy) ve destek kontrolüyle başlatılır. getMessaging()
+// service worker / Push API olmayan ortamlarda (aynı ağdaki telefondan
+// http://<yerel-ip> ile açılış gibi güvenli olmayan bağlamlar, bazı uygulama
+// içi tarayıcılar) modül yüklenirken hata fırlatıp tüm uygulamayı boş ekranda
+// bırakıyordu. Desteklenmiyorsa null döner; sonuç tek seferlik önbelleğe alınır.
+let messagingPromise = null;
+const getMessagingIfSupported = () => {
+    if (!messagingPromise) {
+        messagingPromise = isMessagingSupported()
+            .then((supported) => (supported ? getMessaging(app) : null))
+            .catch(() => null);
+    }
+    return messagingPromise;
+};
 
 // Initialize Storage
 const storage = getStorage(app);
@@ -56,7 +68,7 @@ export {
     app, // firebase app
     auth, // firebase auth
     db, // firestore database
-    messaging, // firebase messaging
+    getMessagingIfSupported, // firebase messaging (desteklenmiyorsa null)
     storage, // firebase storage
     collectionRef, // message collection references
     postCollectionRef, // post collection references

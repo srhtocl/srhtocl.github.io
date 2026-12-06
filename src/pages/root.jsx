@@ -16,7 +16,9 @@ export default function Root() {
 			<Header />
 			<Toaster position="top-center" toastOptions={{ duration: 3000 }} />
 
-			<main id="main" className={`flex flex-col w-screen h-screen overflow-hidden ${authContext.user ? 'pt-16 pb-16' : ''}`}>
+			{/* h-dvh: mobilde görünen alan kadar (adres çubuğu dahil hesaplanan 100vh'den taşmaz);
+			    desteklemeyen tarayıcılarda h-screen (100vh) geçerli kalır */}
+			<main id="main" className={`flex flex-col w-screen h-screen supports-[height:100dvh]:h-dvh overflow-hidden ${authContext.user ? 'pt-16 pb-16' : ''}`}>
 				<Outlet />
 			</main>
 
