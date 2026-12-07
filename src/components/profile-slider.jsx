@@ -19,9 +19,10 @@
  *   - Karta dokunmak tam ekran görüntüleyiciyi açar ve tarayıcıyı da tam ekrana alır
  *     (Fullscreen API; desteklemeyen tarayıcılarda, ör. iPhone Safari, yalnızca sayfa içi
  *     tam ekran açılır).
- *   - Tam ekranda: swipe (yatay veya dikey, karttaki yönlerle) fotoğrafı değiştirir; dokunuş
- *     veya çift dokunuş "ekranı doldur" (kırparak) ile "tamamını göster" (gerçek oranında,
- *     kırpmadan, çerçeveli) arasında animasyonlu geçiş yapar (her zaman "tamamı" ile açılır).
+ *   - Tam ekranda: dokunuş veya çift dokunuş "ekranı doldur" (kırparak) ile "tamamını göster"
+ *     (gerçek oranında, kırpmadan, çerçeveli) arasında animasyonlu geçiş yapar (her zaman
+ *     "tamamı" ile açılır). "Tamamı" modunda swipe (yatay veya dikey, karttaki yönlerle)
+ *     fotoğrafı değiştirir; "doldur" modunda sürükleme fotoğrafı her yönde gezdirir.
  *   - Görüntüleyiciden yalnızca geri hareketi / geri tuşu, Esc ya da kullanıcının tarayıcı tam
  *     ekranından kendisinin çıkmasıyla çıkılır; görüntüleyici kapanırken tarayıcı tam ekranı
  *     kapatılmaz.
@@ -112,6 +113,11 @@ const lbPhotoBoxStyle = (showWhole, ratio) => {
     };
 };
 
+// "Ekranı doldur" modunda sürükleme fotoğrafı parmakla her yönde gezdirir: object-position,
+// fotoğrafın kutudan taşan (kırpılan) kısmı kadar kaydırılır. Bu modda swipe fotoğraf değiştirmez.
+const CENTER_PAN = { x: 50, y: 50 }; // object-position, %
+const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
+
 // Bu süre içinde gelen ikinci dokunuş yok sayılır: çift dokunuş da tek dokunuş gibi
 // görünümü bir kez değiştirir (iki kez değiştirip başa dönmez).
 const DOUBLE_TAP_MS = 300;
@@ -173,6 +179,9 @@ const ProfileSlider = ({ images = [] }) => {
     const [lbShowWhole, setLbShowWhole] = useState(false); // true → fotoğrafın tamamı (kırpmadan)
     const [photoRatios, setPhotoRatios] = useState({});    // url → genişlik / yükseklik
     const lastLbTapAt = useRef(0);                         // son dokunuş zamanı (çift dokunuş algılama)
+    const [lbPan, setLbPan] = useState(null);              // { index, x, y } — doldurma modunda kaydırma
+    const lbPanGesture = useRef(null);                     // { overflow, startPan, moved } — süren kaydırma
+    const lbBoxRef = useRef(null);                         // çerçeve kutusu (kaydırma sınırları için ölçülür)
 
     const total = images.length;
     const hasMany = total > 1;
@@ -192,7 +201,12 @@ const ProfileSlider = ({ images = [] }) => {
     // Geçiş bitince alttaki katmanları bırak (her yeni geçiş zamanlayıcıyı yeniden başlatır)
     useEffect(() => {
         if (layerOrder.length < 2) return undefined;
-        const id = setTimeout(() => setLayerOrder(order => order.slice(-1)), PHOTO_SETTLE_MS);
+        const top = layerOrder[layerOrder.length - 1];
+        const id = setTimeout(() => {
+            setLayerOrder(order => order.slice(-1));
+            // Gizlenen fotoğrafın kaydırma konumu bırakılır (tekrar gösterildiğinde ortadan başlar)
+            setLbPan(pan => (pan && pan.index !== top ? null : pan));
+        }, PHOTO_SETTLE_MS);
         return () => clearTimeout(id);
     }, [layerOrder]);
 
@@ -209,6 +223,7 @@ const ProfileSlider = ({ images = [] }) => {
         // Kartta yapılan çift dokunuşun ikinci dokunuşu görüntüleyiciye düşüp modu değiştirmesin
         lastLbTapAt.current = Date.now();
         setLbShowWhole(true); // her açılışta "tamamını göster" modu
+        setLbPan(null);
         if (!isViewerHistoryCurrent()) pushViewerHistory();
         setIsFullscreen(true);
     };
@@ -243,11 +258,62 @@ const ProfileSlider = ({ images = [] }) => {
         else if (gesture === 'prev' && hasMany) movePrev();
     };
 
-    // Görüntüleyici: swipe (yatay veya dikey, karttaki yönlerle) → fotoğraf değişir;
-    // dokunuş / çift dokunuş → "ekranı doldur" ile "tamamını göster" arasında geçiş
-    // (çift dokunuşun ikinci dokunuşu yok sayılır, tek ve çift dokunuş aynı sonucu verir).
+    // "Ekranı doldur" modunda etkin fotoğrafın çerçeve kutusundan taşan (kırpılan) kısmı, px
+    const getPanOverflow = () => {
+        const ratio = photoRatios[images[activeIndex]];
+        const box = lbBoxRef.current?.getBoundingClientRect();
+        if (!ratio || !box?.width || !box?.height) return { x: 0, y: 0 };
+        // object-fit: cover — kutuyu tamamen kaplayan en küçük ölçek
+        const scale = Math.max(box.width / ratio, box.height);
+        return { x: scale * ratio - box.width, y: scale - box.height };
+    };
+
+    // Görüntüleyici:
+    //   - "tamamını göster" modunda swipe (yatay veya dikey, karttaki yönlerle) fotoğrafı değiştirir
+    //   - "ekranı doldur" modunda sürükleme fotoğrafı her yönde gezdirir (fotoğraf değişmez)
+    //   - dokunuş / çift dokunuş iki mod arasında geçiş yapar (çift dokunuşun ikinci dokunuşu yok
+    //     sayılır, tek ve çift dokunuş aynı sonucu verir)
+    const handleLbPointerDown = (e) => {
+        handleGestureStart(e);
+        if (lbShowWhole) {
+            lbPanGesture.current = null;
+            return;
+        }
+        const current = lbPan?.index === activeIndex ? lbPan : CENTER_PAN;
+        lbPanGesture.current = {
+            overflow: getPanOverflow(),
+            startPan: { x: current.x, y: current.y },
+            moved: false
+        };
+    };
+
+    const handleLbPointerMove = (e) => {
+        const start = gestureStart.current;
+        const pan = lbPanGesture.current;
+        if (!start || !pan) return;
+        const dx = e.clientX - start.x;
+        const dy = e.clientY - start.y;
+        if (!pan.moved) {
+            if (Math.abs(dx) < TAP_TOLERANCE && Math.abs(dy) < TAP_TOLERANCE) return;
+            pan.moved = true;
+        }
+        // Parmak ne kadar giderse fotoğraf da o kadar gider: object-position'da %1, taşan kısmın
+        // %1'i kadar kaydırma demektir; konum fotoğrafın kenarlarında sınırlanır.
+        const { overflow, startPan } = pan;
+        setLbPan({
+            index: activeIndex,
+            x: overflow.x > 0 ? clamp(startPan.x - (dx / overflow.x) * 100, 0, 100) : startPan.x,
+            y: overflow.y > 0 ? clamp(startPan.y - (dy / overflow.y) * 100, 0, 100) : startPan.y
+        });
+    };
+
     const handleLbPointerUp = (e) => {
+        const pan = lbPanGesture.current;
+        lbPanGesture.current = null;
         const gesture = takeGesture(e);
+        // "Ekranı doldur" modunda yalnızca dokunuş işlenir; sürükleme fotoğrafı gezdirmekle biter
+        if (pan && (pan.moved || gesture !== 'tap')) return;
+
         if (gesture === 'tap') {
             const now = Date.now();
             if (now - lastLbTapAt.current < DOUBLE_TAP_MS) {
@@ -255,9 +321,18 @@ const ProfileSlider = ({ images = [] }) => {
                 return;
             }
             lastLbTapAt.current = now;
-            setLbShowWhole(prev => !prev);
+            // "tamamı"ndan "doldur"a geçerken fotoğraf ortadan başlar (kutu o an tam oranda
+            // olduğundan konum değişikliği görünmez); "doldur"dan çıkarken konum korunur ve
+            // kutu o bölgeden açılır.
+            if (lbShowWhole) setLbPan(null);
+            setLbShowWhole(!lbShowWhole);
         } else if (gesture === 'next' && hasMany) moveNext();
         else if (gesture === 'prev' && hasMany) movePrev();
+    };
+
+    const handleLbPointerCancel = () => {
+        lbPanGesture.current = null;
+        handleGestureCancel();
     };
 
     const handleKeyDown = (e) => {
@@ -312,15 +387,17 @@ const ProfileSlider = ({ images = [] }) => {
             <div
                 className="fixed inset-0 z-[100] overflow-hidden overscroll-none"
                 style={{ touchAction: 'none' }}
-                onPointerDown={handleGestureStart}
+                onPointerDown={handleLbPointerDown}
+                onPointerMove={handleLbPointerMove}
                 onPointerUp={handleLbPointerUp}
-                onPointerCancel={handleGestureCancel}
+                onPointerCancel={handleLbPointerCancel}
             >
                 <HomeBackdrop className="absolute inset-0" />
                 <div className="absolute inset-0 flex items-center justify-center">
                     {/* translateZ(0): bazı mobil tarayıcılarda opacity/filter animasyonlu çocuklar
                         border-radius kırpmasının dışına taşmasın diye kutu kendi katmanında çizilir */}
                     <div
+                        ref={lbBoxRef}
                         className="relative shrink-0 overflow-hidden isolate"
                         style={{
                             ...lbPhotoBoxStyle(lbShowWhole, photoRatios[images[activeIndex]]),
@@ -335,7 +412,12 @@ const ProfileSlider = ({ images = [] }) => {
                                 alt={`Profil ${index + 1}`}
                                 aria-hidden={index !== activeIndex}
                                 className="absolute inset-0 block w-full h-full object-cover select-none"
-                                style={photoLayerStyle(layerRank(index))}
+                                style={{
+                                    ...photoLayerStyle(layerRank(index)),
+                                    objectPosition: lbPan?.index === index
+                                        ? `${lbPan.x}% ${lbPan.y}%`
+                                        : undefined
+                                }}
                                 onLoad={handlePhotoLoad(url)}
                                 draggable={false}
                             />
