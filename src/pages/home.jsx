@@ -4,7 +4,7 @@
  *
  * @dependencies
  * - src/context/profile-context (profil verisi)
- * - src/components/profile-slider (swipe ile değişen tek kart profil fotoğrafı görünümü)
+ * - src/components/profile-slider (tek kart profil fotoğrafı: swipe, dokunuşla sığdır / doldur)
  *
  * @date 2026-07-20
  */
@@ -38,7 +38,7 @@ export default function Home() {
         // container-type: size: profil kartı bu bölümün boyutuna göre (cqw/cqh) sığdırılır.
         <section className="relative flex flex-col w-full h-full justify-center items-center overflow-hidden touch-none overscroll-none [container-type:size]">
 
-            {/* Background Atmosphere (tam ekran görüntüleyici de aynısını kullanır) */}
+            {/* Background Atmosphere */}
             <HomeBackdrop className="absolute inset-0" />
 
             {/* Main Content — p-4 (16px): kart kenarlardan en az 16px içeride kalır */}

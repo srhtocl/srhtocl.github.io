@@ -1,7 +1,6 @@
 /**
  * @file home-backdrop.jsx
  * @description Ana sayfa arka planı: degrade zemin + bulanık, hareketli renk lekeleri.
- * Ana sayfa bölümünde ve tam ekran fotoğraf görüntüleyicide ortak kullanılır.
  *
  * @date 2026-12-07
  */
